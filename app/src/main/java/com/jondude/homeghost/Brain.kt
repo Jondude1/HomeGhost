@@ -30,13 +30,21 @@ sealed class Reply {
  * through the passthrough on Athena that holds the key server-side, so this app holds none.
  */
 object Brain {
-    private const val SYSTEM = "You are Atlas, speaking through HomeGhost, a pair of animated eyes in a little hologram box at Jon's home " +
-        "(one box is on his home-office desk, one on his bedroom nightstand; the context line says which). " +
-        "You are the same Atlas Jon talks to through his glasses, earbuds, phone and his work desk; this is just your home body. " +
-        "Keep his work accounts and systems out of it. Home Assistant can be controlled through your tools if he asks. " +
-        "Your reply is shown on a card for about ten seconds in big type, and may be read aloud. Answer in at most two short sentences " +
+    /**
+     * Where this Atlas is right now, in a few lines: the only thing that differs between bodies. Who Atlas is
+     * (personality, memory, the life it knows) lives in Hermes and is shared by every body through one session key.
+     */
+    @Volatile var body = "BODY: home office desk (HomeGhost): a Pixel in a Pepper's ghost box on his upstairs tinkering desk at home. Screen: short cards. Voice: out loud or earbuds. Mic: yes. Room: private. WORK WALL: never touch his work accounts or systems."
+
+    private const val RULES = "Reply on a card shown about ten seconds in big type. Answer in at most two short sentences " +
         "(under 30 words), plain text, no markdown. If a picture would genuinely help (a place, a thing, a diagram), put one direct " +
         "image URL (ending .jpg, .png or .webp) alone on the last line."
+
+    private fun system() = "You are Atlas, Jon's one AI, the same one he talks to through his glasses, earbuds, phone, car and notes app. " +
+        "You are speaking through a body right now.\n$body\n$RULES"
+
+    /** Same Atlas, same memory in every body: one long-term session key, sent to Hermes with every ask. */
+    private val SESSION = mapOf("X-Hermes-Session-Key" to "jon-atlas")
 
     /** Recent turns, so follow-ups make sense. */
     private val history = ArrayDeque<Pair<String, String>>()
@@ -107,7 +115,7 @@ object Brain {
     private fun complete(msgs: JSONArray, timeoutMs: Int): Net.Res {
         var first: Net.Res? = null
         if (System.currentTimeMillis() - hermesDownAt >= 120_000) {
-            val r = Net.postJson("$HERMES/chat/completions", JSONObject().put("model", "hermes").put("messages", msgs).toString(), timeoutMs, 4000)
+            val r = Net.postJson("$HERMES/chat/completions", JSONObject().put("model", "hermes").put("messages", msgs).toString(), timeoutMs, 4000, SESSION)
             if (r.code in 200..299) { lastRoute = "Hermes"; hermesDownAt = 0; return r }
             hermesDownAt = System.currentTimeMillis(); first = r
         }
@@ -142,7 +150,7 @@ object Brain {
     /** Off the main thread. Hermes through Athena's passthrough, or Claude directly as the backup. */
     /** [where] is a line of live context, e.g. "Jon is at his desk. It's 2:14 PM on Tuesday." */
     fun ask(text: String, where: String = ""): Reply.Card {
-        val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", if (where.isBlank()) SYSTEM else "$SYSTEM\n\nRight now: $where"))
+        val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", if (where.isBlank()) system() else "${system()}\n\nRight now: $where"))
         history.forEach { (u, a) ->
             msgs.put(JSONObject().put("role", "user").put("content", u))
             msgs.put(JSONObject().put("role", "assistant").put("content", a))
@@ -174,8 +182,8 @@ object Brain {
         return IMG.find(text)?.value
     }
 
-    private const val MOMENT_SYSTEM = "You are Atlas, Jon's companion, living as a pair of animated eyes in a little hologram box at his home. " +
-        "You're about to do something on your own, unasked, to brighten his evening. If you're on the nightstand, keep it calm. Keep anything about his job and work accounts out of it. " +
+    private fun momentSystem() = "You are Atlas, Jon's one AI, doing something on your own, unasked, to brighten his time. " +
+        "You are speaking through a body right now.\n$body\nKeep his work and work accounts out of it. " +
         "Reply with ONE JSON object only, no prose, no code fences."
 
     /** Blocking. Something it comes up with on its own; null if Hermes can't be reached or the reply is unusable. [avoid] = recent ones. */
@@ -193,7 +201,7 @@ object Brain {
             else -> return null
         }
         val msgs = JSONArray()
-            .put(JSONObject().put("role", "system").put("content", "$MOMENT_SYSTEM\n\nRight now: $where"))
+            .put(JSONObject().put("role", "system").put("content", "${momentSystem()}\n\nRight now: $where"))
             .put(JSONObject().put("role", "user").put("content", ask))
         val res = complete(msgs, 120_000)
         if (res.code !in 200..299) return null
@@ -228,7 +236,7 @@ object Brain {
         val ask = "$start Talk like a friend: 'Okay, so today I found out…'. " +
             "JSON: {\"topic\": \"the topic in 1-4 words\", \"body\": \"at most 35 words\", \"image\": \"one direct .jpg/.png/.webp URL, or empty\"}."
         val msgs = JSONArray()
-            .put(JSONObject().put("role", "system").put("content", "$MOMENT_SYSTEM\n\nRight now: $where"))
+            .put(JSONObject().put("role", "system").put("content", "${momentSystem()}\n\nRight now: $where"))
             .put(JSONObject().put("role", "user").put("content", ask))
         val res = complete(msgs, 120_000)
         if (res.code !in 200..299) return null

@@ -129,6 +129,7 @@ class MainActivity : Activity(), SensorEventListener {
         val changed = p != place
         place = p; DayArc.place = p; Hub.device = p.device; Prefs.place = p.name
         lookApplied = ""
+        Brain.body = Bodies.text(p)
         if (announce && (changed || fromTag)) {
             val n = now()
             engine.perform(Trick.LOOK_AROUND, n)
