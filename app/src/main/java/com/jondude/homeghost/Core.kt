@@ -57,6 +57,9 @@ object Prefs {
     /** The last box it was in. */
     var place: String get() = str("place", "HOME_OFFICE"); set(v) = put("place", v)
 
+    /** Backup: an Anthropic API key, pasted once on the device (never in the repo), for when Athena can't be reached. */
+    var claudeKey: String get() = str("claude_key"); set(v) = put("claude_key", v)
+
     var lastMorningCard: String
         get() = sp.getString("last_morning", "") ?: ""
         set(v) { sp.edit().putString("last_morning", v).apply() }

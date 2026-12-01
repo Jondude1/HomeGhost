@@ -161,6 +161,11 @@ class MainActivity : Activity(), SensorEventListener {
     /** Copy a Home Assistant long-lived token, then long-press the eyes: it's saved once. */
     private fun takeTokenFromClipboard(): Boolean {
         val clip = getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()
+        if (clip != null && clip.trim().startsWith("sk-ant-") && clip.trim() != Prefs.claudeKey) {
+            Prefs.claudeKey = clip.trim()
+            showCard("Backup brain", "Claude key saved. If Athena can't be reached, I'll talk to Claude directly.")
+            return true
+        }
         if (!HomeAssistant.looksLikeToken(clip) || clip!!.trim() == Prefs.haToken) return false
         Prefs.haToken = clip.trim()
         showCard("Home Assistant", "Token saved. I'll know which room I'm in and when you're here.")
