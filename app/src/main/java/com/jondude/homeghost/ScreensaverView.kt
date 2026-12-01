@@ -118,6 +118,7 @@ class ScreensaverView(ctx: Context, private val engine: FaceEngine, private val 
         Scene.NETWORK -> floatArrayOf(0.5f, 0.5f, 0.2f)
         Scene.COUNTDOWN -> if (Countdown.next(LocalDateTime.now()).tree) floatArrayOf(0.3f, 0.16f, 0.12f) else floatArrayOf(0.5f, 0.5f, 0.22f)
         Scene.AMBIENT -> floatArrayOf(0.5f + 0.24f * sin(t * 0.07f), 0.5f + 0.12f * sin(t * 0.113f), 0.28f)
+        Scene.NIGHT_CLOCK -> floatArrayOf(0.5f, 0.8f, 0.13f)
     }
 
     /** Point the eyes at (px, py) on screen, from where they sit. */
@@ -152,7 +153,20 @@ class ScreensaverView(ctx: Context, private val engine: FaceEngine, private val 
             Scene.NETWORK -> network(cv, W, H, t, now, gaze)
             Scene.COUNTDOWN -> countdown(cv, W, H, t, now, gaze)
             Scene.AMBIENT -> ambient(cv, W, H, t, now, gaze)
+            Scene.NIGHT_CLOCK -> nightClock(cv, W, H, now, gaze)
         }
+    }
+
+    // ── Nightstand: a dim bedside clock, with the buddy dozing underneath. ──
+    private fun nightClock(cv: Canvas, W: Float, H: Float, now: Long, gaze: Boolean) {
+        val t = LocalDateTime.now()
+        val amberDim = Color.rgb(255, 150, 70)
+        text(cv, t.format(DateTimeFormatter.ofPattern("h:mm")), W / 2, H * 0.5f, H * 0.42f, amberDim, 0.55f)
+        text(cv, t.format(DateTimeFormatter.ofPattern("EEEE, MMM d")).uppercase(), W / 2, H * 0.16f, H * 0.05f, amberDim, 0.35f)
+        DayArc.nextAlarm?.takeIf { it.isAfter(t) && it.isBefore(t.plusHours(20)) }?.let {
+            text(cv, "ALARM ${it.format(DateTimeFormatter.ofPattern("h:mm a"))}", W / 2, H * 0.6f, H * 0.05f, amberDim, 0.4f)
+        }
+        if (gaze) engine.glance(0f, 0.2f, now, 4000)
     }
 
     // ── 1. Orbit clock: the eyes are the sun; hours, minutes and seconds are planets around them. ──

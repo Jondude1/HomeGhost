@@ -687,7 +687,9 @@ class MainActivity : Activity(), SensorEventListener {
         val busy = panel.visibility == View.VISIBLE || holo.visibility == View.VISIBLE || engine.busy != null ||
             status.visibility == View.VISIBLE || momentBusy || p != DayPhase.AWAKE
         if (busy) { lastBusy = n; if (saver.active) endSaver(); return }
+        val bedside = place == Place.NIGHTSTAND
         if (saver.active) {
+            if (bedside) { if (lastInteraction > saverStarted) endSaver(); return }
             if (lastInteraction > saverStarted) { endSaver(); return }
             val len = n - saverStarted
             if (drowsy && len > 20 * 60_000) { endSaver(); saverCooldownUntil = n + 10 * 60_000; return }
@@ -695,12 +697,12 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
         val idle = n - maxOf(lastInteraction, lastBusy)
-        if (n >= saverCooldownUntil && idle >= 5 * 60_000 && (!drowsy || n < awakeUntil || presence.awayFor(n) < 60 * 60_000)) beginSaver(t)
+        if (n >= saverCooldownUntil && idle >= (if (bedside) 45_000 else 5 * 60_000) && (!drowsy || n < awakeUntil || presence.awayFor(n) < 60 * 60_000)) beginSaver(t)
     }
 
     private fun beginSaver(t: LocalDateTime) {
         val ctx = SceneContext(t, Weather.latest?.words, lastSystems.any { it.state == Sys.State.DOWN }, lively > 0.3f, place == Place.NIGHTSTAND)
-        val s = ScenePicker.pick(ctx, saverRecent)
+        val s = if (place == Place.NIGHTSTAND) Scene.NIGHT_CLOCK else ScenePicker.pick(ctx, saverRecent)
         saverRecent += s; while (saverRecent.size > 4) saverRecent.removeAt(0)
         saverStarted = now()
         face.balanceUntil = 0

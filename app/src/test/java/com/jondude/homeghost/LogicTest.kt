@@ -358,7 +358,7 @@ class ScreensaverTest {
             org.junit.Assert.assertFalse(s in recent.takeLast(2))
             recent += s
         }
-        org.junit.Assert.assertTrue(recent.toSet().size == Scene.values().size)
+        org.junit.Assert.assertTrue(recent.toSet().size == Scene.values().size - 1)
     }
 
     @org.junit.Test fun weightsFollowTheMoment() {

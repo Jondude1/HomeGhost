@@ -16,7 +16,7 @@ import kotlin.math.tan
 import kotlin.random.Random
 
 /** The hologram screensavers. */
-enum class Scene { ORBIT_CLOCK, WEATHER, GLOBE, SKY, NETWORK, COUNTDOWN, AMBIENT }
+enum class Scene { ORBIT_CLOCK, WEATHER, GLOBE, SKY, NETWORK, COUNTDOWN, AMBIENT, NIGHT_CLOCK }
 
 /** What the picker knows about right now. */
 data class SceneContext(
