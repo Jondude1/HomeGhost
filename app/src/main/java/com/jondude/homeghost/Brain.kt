@@ -1,0 +1,219 @@
+package com.jondude.homeghost
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+/** What DeskGhost does with something Jon said. */
+sealed class Reply {
+    data class Card(val title: String, val body: String, val imageUrl: String? = null) : Reply()
+    data class DoTrick(val trick: Trick, val card: String? = null) : Reply()
+    object Cheer : Reply()
+    object Nap : Reply()
+    object WakeUp : Reply()
+    object Update : Reply()
+    object Flip : Reply()
+    object Cancel : Reply()
+    data class Remind(val r: Reminder) : Reply()
+    object Done : Reply()
+    object Snooze : Reply()
+    object ListReminders : Reply()
+    data class DoMoment(val kind: MomentKind?) : Reply()
+    object Hush : Reply()
+    object Status : Reply()
+    object Unhush : Reply()
+}
+
+/**
+ * Local commands first (tricks, thanks, time, weather, nap, update), then Hermes for everything else,
+ * through the passthrough on Athena that holds the key server-side, so this app holds none.
+ */
+object Brain {
+    private const val SYSTEM = "You are Atlas, speaking through HomeGhost, a pair of animated eyes in a little hologram box at Jon's home " +
+        "(one box is on his home-office desk, one on his bedroom nightstand; the context line says which). " +
+        "You are the same Atlas Jon talks to through his glasses, earbuds, phone and his work desk; this is just your home body. " +
+        "Keep his work accounts and systems out of it. Home Assistant can be controlled through your tools if he asks. " +
+        "Your reply is shown on a card for about ten seconds in big type, and may be read aloud. Answer in at most two short sentences " +
+        "(under 30 words), plain text, no markdown. If a picture would genuinely help (a place, a thing, a diagram), put one direct " +
+        "image URL (ending .jpg, .png or .webp) alone on the last line."
+
+    /** Recent turns, so follow-ups make sense. */
+    private val history = ArrayDeque<Pair<String, String>>()
+
+    fun local(text: String, now: LocalDateTime = LocalDateTime.now()): Reply? {
+        val t = text.lowercase().replace(Regex("[^a-z0-9' ]"), " ").replace(Regex("\\s+"), " ").trim()
+        fun has(vararg w: String) = w.any { Regex("\\b" + Regex.escape(it) + "\\b").containsMatchIn(t) }
+        return when {
+            t.isBlank() -> null
+            t in setOf("done", "got it", "i did it", "did it", "i'm done", "finished", "it's done", "all done", "i did") -> Reply.Done
+            t in setOf("snooze", "later", "remind me later", "not now", "in a bit", "snooze it") -> Reply.Snooze
+            has("my reminders", "any reminders", "what reminders") -> Reply.ListReminders
+            t in setOf("status", "status report", "system status", "systems status", "systems check", "system check", "run diagnostics", "diagnostics")
+                || has("how are my systems", "systems report", "status report") -> Reply.Status
+            has("surprise me", "say something", "entertain me", "talk to me", "i'm bored", "im bored") -> Reply.DoMoment(null)
+            has("draw me", "draw something", "make me a drawing", "doodle") -> Reply.DoMoment(MomentKind.DRAWING)
+            has("tell me a joke", "another joke", "know any jokes", "make me laugh") -> Reply.DoMoment(MomentKind.JOKE)
+            has("tell me something interesting", "what have you been reading", "what did you learn", "teach me something") -> Reply.DoMoment(MomentKind.RESEARCH)
+            has("be quiet", "quiet mode", "stop talking", "leave me alone", "hush") || t == "shh" || t == "shhh" -> Reply.Hush
+            has("you can talk again", "talk again", "you can talk") -> Reply.Unhush
+            Reminders.parse(text, now) != null -> Reply.Remind(Reminders.parse(text, now)!!)
+            t in setOf("cancel", "never mind", "nevermind", "dismiss", "stop", "nothing", "forget it") -> Reply.Cancel
+            has("wink") -> Reply.DoTrick(Trick.WINK)
+            has("dizzy", "spiral", "spin") -> Reply.DoTrick(Trick.SPIRAL)
+            has("cross your eyes", "cross eyed", "cross eyes", "crosseyed") -> Reply.DoTrick(Trick.CROSS)
+            has("dance") -> Reply.DoTrick(Trick.DANCE)
+            has("laugh") -> Reply.DoTrick(Trick.LAUGH)
+            has("bounce", "jump") -> Reply.DoTrick(Trick.BOUNCE)
+            has("look around") -> Reply.DoTrick(Trick.LOOK_AROUND)
+            has("nervous", "sweat") -> Reply.DoTrick(Trick.SWEAT)
+            has("confused") -> Reply.DoTrick(Trick.CONFUSED)
+            has("nod") -> Reply.DoTrick(Trick.NOD)
+            has("stretch") -> Reply.DoTrick(Trick.STRETCH)
+            has("yawn") -> Reply.DoTrick(Trick.YAWN)
+            has("trick", "do something", "show off", "be silly") -> Reply.DoTrick(TRICKS.random())
+            has("thanks", "thank you", "good job", "good ghost", "nice work", "love you", "you're the best") -> Reply.Cheer
+            has("go to sleep", "goodnight", "good night", "take a nap", "nap") -> Reply.Nap
+            has("wake up") -> Reply.WakeUp
+            has("flip the screen", "flip screen", "flip it", "flip the display", "mirror the screen") -> Reply.Flip
+            has("update yourself", "install the update", "update") && t.split(" ").size <= 4 -> Reply.Update
+            has("what time", "the time") && t.split(" ").size <= 6 ->
+                Reply.Card(now.format(DateTimeFormatter.ofPattern("h:mm a")), now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")))
+            has("weather", "temperature", "outside", "cold out", "hot out") && t.split(" ").size <= 8 -> {
+                val w = Weather.refresh()
+                if (w == null) Reply.Card("Weather", "I can't reach the weather right now.")
+                else Reply.Card("${w.glyph}  ${w.tempF}°", "${w.words.replaceFirstChar { it.uppercase() }}. High ${w.highF}°, low ${w.lowF}°.")
+            }
+            else -> null
+        }
+    }
+
+    val TRICKS = listOf(Trick.WINK, Trick.SPIRAL, Trick.CROSS, Trick.DANCE, Trick.LAUGH, Trick.BOUNCE, Trick.LOOK_AROUND)
+
+    fun wantsHermes(text: String): Boolean {
+        val t = text.lowercase()
+        return Regex("\\b(remember|remind me|hermes|note that|add to my|tell jenna|send|text|turn (on|off)|lights?)\\b").containsMatchIn(t)
+    }
+
+    /** Off the main thread. Everything goes to Hermes through Athena's passthrough. */
+    /** [where] is a line of live context, e.g. "Jon is at his desk. It's 2:14 PM on Tuesday." */
+    fun ask(text: String, where: String = ""): Reply.Card {
+        val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", if (where.isBlank()) SYSTEM else "$SYSTEM\n\nRight now: $where"))
+        history.forEach { (u, a) ->
+            msgs.put(JSONObject().put("role", "user").put("content", u))
+            msgs.put(JSONObject().put("role", "assistant").put("content", a))
+        }
+        msgs.put(JSONObject().put("role", "user").put("content", text))
+        val body = JSONObject().put("model", "hermes").put("messages", msgs).toString()
+        val res = Net.postJson("$HERMES/chat/completions", body, timeoutMs = 90_000, connectMs = 5000)
+        if (res.code !in 200..299) {
+            return Reply.Card("Can't reach Hermes",
+                if (res.code < 0) "Athena didn't answer. Is Tailscale on for this phone?" else "Hermes said ${res.code}.")
+        }
+        val raw = parse(res.body) ?: return Reply.Card("Hmm", "I got an answer I couldn't read.")
+        val img = imageIn(res.body, raw)
+        val answer = tidy(raw)
+        history.addLast(text to answer)
+        while (history.size > 4) history.removeFirst()
+        return Reply.Card("", answer, img)
+    }
+
+    private val IMG = Regex("""https?://\S+?\.(?:png|jpe?g|webp|gif)(?:\?\S*)?""", RegexOption.IGNORE_CASE)
+
+    /** A picture to show: an "image" field in the JSON, a markdown image, or an image URL in the text. */
+    fun imageIn(body: String, text: String): String? {
+        try {
+            val o = JSONObject(body)
+            listOf("image", "image_url").forEach { k -> o.optString(k).takeIf { it.startsWith("http") }?.let { return it } }
+            o.optJSONArray("images")?.optString(0)?.takeIf { it.startsWith("http") }?.let { return it }
+        } catch (_: Exception) {}
+        Regex("""!\[[^\]]*]\((https?://[^)\s]+)\)""").find(text)?.let { return it.groupValues[1] }
+        return IMG.find(text)?.value
+    }
+
+    private const val MOMENT_SYSTEM = "You are Atlas, Jon's companion, living as a pair of animated eyes in a little hologram box at his home. " +
+        "You're about to do something on your own, unasked, to brighten his evening. If you're on the nightstand, keep it calm. Keep anything about his job and work accounts out of it. " +
+        "Reply with ONE JSON object only, no prose, no code fences."
+
+    /** Blocking. Something it comes up with on its own; null if Hermes can't be reached or the reply is unusable. [avoid] = recent ones. */
+    fun moment(kind: MomentKind, avoid: List<String>, where: String): Moment? {
+        val skip = if (avoid.isEmpty()) "" else " Don't repeat any of these recent ones: " + avoid.takeLast(15).joinToString("; ") + "."
+        val ask = when (kind) {
+            MomentKind.RESEARCH -> "Tell Jon about one genuinely interesting thing you looked into, picked from what you know he's into " +
+                "(or something delightfully surprising). Talk like a friend sharing: 'I was reading about…'. " +
+                "JSON: {\"title\": \"3-6 word headline\", \"body\": \"at most 35 words\", \"image\": \"one direct .jpg/.png/.webp URL of it, or empty\"}.$skip"
+            MomentKind.JOKE -> "Tell Jon one short, genuinely funny clean joke or pun (no stereotypes). " +
+                "JSON: {\"title\": \"a 2-4 word lead-in like 'Okay, so…'\", \"body\": \"the joke, at most 35 words\"}.$skip"
+            MomentKind.DRAWING -> "Make Jon a little line drawing of something charming (an animal, an object, a tiny scene) on a 100x100 canvas, " +
+                "y pointing down, as continuous pen strokes. Keep it recognisable and simple: 4-25 strokes, 2-40 integer points each. " +
+                "JSON: {\"title\": \"I drew you a …\", \"strokes\": [[[x,y],[x,y],...], ...]}.$skip"
+            else -> return null
+        }
+        val msgs = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "$MOMENT_SYSTEM\n\nRight now: $where"))
+            .put(JSONObject().put("role", "user").put("content", ask))
+        val res = Net.postJson("$HERMES/chat/completions", JSONObject().put("model", "hermes").put("messages", msgs).toString(), timeoutMs = 120_000, connectMs = 5000)
+        if (res.code !in 200..299) return null
+        val o = Moments.jsonIn(parse(res.body) ?: return null) ?: return null
+        val title = tidy(o.optString("title")).take(60)
+        val body = tidy(o.optString("body")).take(300)
+        val m = when (kind) {
+            MomentKind.DRAWING -> {
+                val art = Moments.strokes(o.optJSONArray("strokes")) ?: return null
+                Moment(kind, title.ifBlank { "I drew you something" }, "", art = art)
+            }
+            MomentKind.JOKE -> if (body.isBlank()) return null else Moment(kind, title, body, trick = Trick.LAUGH)
+            else -> if (body.isBlank()) return null else
+                Moment(kind, title, body, imageUrl = o.optString("image").takeIf { it.startsWith("http") })
+        }
+        // So "Atlas, tell me more" picks up from it.
+        history.addLast("(You brought this up on your own.)" to listOf(m.title, m.body).filter { it.isNotBlank() }.joinToString(": "))
+        while (history.size > 4) history.removeFirst()
+        return m
+    }
+
+    /**
+     * Blocking. Its curiosity of the week: picks a topic if [topic] is blank, then shares day [day]'s finding.
+     * Returns (topic, moment), or null if Hermes can't be reached.
+     */
+    fun curiosity(topic: String, day: Int, shared: List<String>, where: String): Pair<String, Moment>? {
+        val start = if (topic.isBlank())
+            "Pick ONE topic you'll be curious about all week, chosen from what you know Jon enjoys (or something delightfully unexpected), never his job. " +
+                "Today is day 1: tell him you're starting and share a first fascinating thing about it."
+        else "This week you've been curious about \"$topic\". Today is day $day. Share the next fascinating thing you found about it." +
+            (if (shared.isEmpty()) "" else " Already told him: " + shared.takeLast(8).joinToString("; ") + ". Say something new.")
+        val ask = "$start Talk like a friend: 'Okay, so today I found out…'. " +
+            "JSON: {\"topic\": \"the topic in 1-4 words\", \"body\": \"at most 35 words\", \"image\": \"one direct .jpg/.png/.webp URL, or empty\"}."
+        val msgs = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "$MOMENT_SYSTEM\n\nRight now: $where"))
+            .put(JSONObject().put("role", "user").put("content", ask))
+        val res = Net.postJson("$HERMES/chat/completions", JSONObject().put("model", "hermes").put("messages", msgs).toString(), timeoutMs = 120_000, connectMs = 5000)
+        if (res.code !in 200..299) return null
+        val o = Moments.jsonIn(parse(res.body) ?: return null) ?: return null
+        val t = topic.ifBlank { tidy(o.optString("topic")).take(40) }.ifBlank { return null }
+        val body = tidy(o.optString("body")).take(300).ifBlank { return null }
+        val m = Moment(MomentKind.RESEARCH, "Day $day: $t", body, imageUrl = o.optString("image").takeIf { it.startsWith("http") })
+        history.addLast("(You brought this up on your own: your curiosity of the week.)" to "${m.title}: $body")
+        while (history.size > 4) history.removeFirst()
+        return t to m
+    }
+
+    /** Card-ready text: no markdown, no URLs, no stray whitespace. */
+    fun tidy(text: String): String = text
+        .replace(Regex("""!\[[^\]]*]\([^)]*\)"""), "")
+        .replace(Regex("""\[([^\]]+)]\([^)]*\)"""), "$1")
+        .replace(Regex("""https?://\S+"""), "")
+        .replace(Regex("""[*_`#>]+"""), "")
+        .replace(Regex("""[ \t]+"""), " ")
+        .replace(Regex("""\n{3,}"""), "\n\n")
+        .trim()
+
+    /** OpenAI-shaped (choices[0].message.content), or a plain {"reply"/"text"/"content"} body. */
+    fun parse(body: String): String? = try {
+        val o = JSONObject(body)
+        o.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: listOf("reply", "text", "content", "answer").firstNotNullOfOrNull { k -> o.optString(k).trim().takeIf { it.isNotEmpty() } }
+    } catch (_: Exception) {
+        body.trim().takeIf { it.isNotEmpty() && !it.startsWith("{") && !it.startsWith("<") }
+    }
+}
